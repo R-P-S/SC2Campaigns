@@ -259,4 +259,3 @@ if __name__ == "__main__":
         main()
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
         sys.exit(f"Manifest update failed: {error}")
-
