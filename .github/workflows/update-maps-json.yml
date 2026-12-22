@@ -1,100 +1,138 @@
-name: Upload large SC2 maps
+name: Update SC2 Campaign Manifest
 
 on:
   push:
-    branches: [main]            # trigger on pushes to main
+    branches: [main]
+  release:
+    types: [published, edited]
+  schedule:
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Which assets to check'
+        type: choice
+        options:
+          - both
+          - repository
+          - releases
+        default: both
+      dry_run:
+        description: 'Preview changes without committing or pushing'
+        type: boolean
+        default: true
 
 permissions:
-  contents: write               # allow the workflow to commit changes
+  contents: write
+
+concurrency:
+  group: sc2campaigns-manifest
+  cancel-in-progress: false
 
 jobs:
-  upload-big-maps:
+  update:
+    if: github.repository == 'R-P-S/SC2Campaigns' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main' || inputs.dry_run == true)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      UPDATE_MODE: "${{ github.event_name == 'workflow_dispatch' && inputs.mode || ((github.event_name == 'release' || github.event_name == 'schedule') && 'releases') || 'both' }}"
+      DRY_RUN: "${{ inputs.dry_run || 'false' }}"
 
     steps:
-    # --------------------------------------------------------------
-    # 1.  Check out repo (no Git-LFS needed)
-    # --------------------------------------------------------------
-    - uses: actions/checkout@v4
-      with:
-        lfs: false
-        fetch-depth: 2 
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && github.ref || 'main' }}
+          lfs: false
+          persist-credentials: ${{ inputs.dry_run != true }}
+          fetch-depth: 2
+          sparse-checkout: ${{ (github.event_name == 'release' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'releases')) && '.github/scripts' || '' }}
 
-    # --------------------------------------------------------------
-    # 1b.  Before/after SHAs
-    # --------------------------------------------------------------
-    - name: Export before/after SHAs
-      run: |
-        echo "BEFORE=${{ github.event.before }}" >> $GITHUB_ENV
-        echo "AFTER=${{ github.sha }}"           >> $GITHUB_ENV
+      - name: Test manifest updater
+        run: python3 -B -m unittest discover -s .github/scripts -v
 
-    # --------------------------------------------------------------
-    # 2.  Sync shared mods across campaign folders
-    # --------------------------------------------------------------
-    - name: Sync shared assets
-      run: python .github/scripts/sync_shared_assets.py
+      - name: Export before/after SHAs
+        if: env.UPDATE_MODE != 'releases'
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          before="$EVENT_BEFORE"
+          if [[ -n "$before" && "$before" != '0000000000000000000000000000000000000000' ]]; then
+            if ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
+              git fetch --depth=1 origin "$before" || before=""
+            fi
+          else
+            before=""
+          fi
+          echo "BEFORE=$before" >> "$GITHUB_ENV"
+          echo "AFTER=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
-    # --------------------------------------------------------------
-    # 3.  Regenerate maps.json
-    # --------------------------------------------------------------
-    - name: Regenerate maps.json
-      run: python .github/scripts/update_maps_json.py
+      - name: Sync shared assets
+        if: env.UPDATE_MODE != 'releases'
+        run: python3 .github/scripts/sync_shared_assets.py
 
-    # --------------------------------------------------------------
-    # 4.  Collect filenames that have "release_asset": true
-    # --------------------------------------------------------------
-    - id: list
-      run: |
-        python - <<'PY'
-        import os, json, shlex, pathlib
-        data = json.load(open("maps.json"))
-        files = [m["name"]
-                 for c in data
-                 for m in c["maps"]
-                 if m.get("release_asset")]
-        out = "files=" + " ".join(map(shlex.quote, files)) + "\n"
-        pathlib.Path(os.environ["GITHUB_OUTPUT"]).write_text(out)
-        PY
+      - name: Regenerate maps.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/update_maps_json.py --mode "$UPDATE_MODE"
 
-    # --------------------------------------------------------------
-    # 5.  (Disabled) Create / update the release that would hold assets
-    # --------------------------------------------------------------
-    # - uses: softprops/action-gh-release@v1
-    #   if: steps.list.outputs.files != ''
-    #   with:
-    #     tag_name: maps-assets
-    #     name: Maps Assets
-    #     body: Auto-uploaded large .SC2Map files
-    #     draft: false
-    #     prerelease: false
+      - name: Preview changes
+        id: preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          git status --short
+          git diff --stat
+          git diff -- maps.json
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
 
-    # --------------------------------------------------------------
-    # 6.  (Disabled) Upload each asset if still present in the repo
-    # --------------------------------------------------------------
-    # - name: Upload assets
-    #   if: steps.list.outputs.files != ''
-    #   env:
-    #     FILES: ${{ steps.list.outputs.files }}
-    #     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    #   run: |
-    #     for f in ${FILES}; do
-    #       path=$(git ls-files -co --full-name -- "campaigns/**/$f" | head -n1)
-    #       if [ -n "$path" ]; then
-    #         echo "➜ uploading $path"
-    #         gh release upload maps-assets "$path" --clobber
-    #       else
-    #         echo "➜ skipping $f – already on release (no repo copy)"
-    #       fi
-    #     done
+      - name: Commit and push manifest
+        id: publish
+        if: env.DRY_RUN != 'true' && steps.preview.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name github-actions
+          git config user.email noreply@github.com
+          if [[ "$UPDATE_MODE" == 'releases' ]]; then
+            git add -- maps.json
+          else
+            git add -A -- maps.json campaigns
+          fi
+          if git diff --cached --quiet; then
+            echo 'Nothing to commit'
+          else
+            git commit -m "ci: update maps.json & sync shared mods"
+            git push origin HEAD:refs/heads/main
+          fi
 
-    # --------------------------------------------------------------
-    # 7.  Commit the updated maps.json (release URLs, versions, etc.)
-    # --------------------------------------------------------------
-    - name: Commit manifest
-      run: |
-        git config user.name  github-actions
-        git config user.email noreply@github.com
-        git config --global --add safe.directory "$GITHUB_WORKSPACE"
-        git add -A maps.json campaigns 
-        git diff --cached --quiet && echo "nothing to commit" || git commit -m "ci: update maps.json & sync shared mods"
-        git push
+      - name: Write job summary
+        if: always()
+        env:
+          PREVIEW_RESULT: ${{ steps.preview.outcome }}
+          HAS_CHANGES: ${{ steps.preview.outputs.changed }}
+          PUBLISH_RESULT: ${{ steps.publish.outcome }}
+        shell: bash
+        run: |
+          {
+            echo '## Workflow result'
+            echo
+            echo "**Asset selection:** $UPDATE_MODE"
+            if [[ "$PREVIEW_RESULT" != 'success' ]]; then
+              echo '**Result:** Update failed; no manifest published.'
+            elif [[ "$DRY_RUN" == 'true' ]]; then
+              echo "**Result:** Dry run; changes detected: $HAS_CHANGES. Nothing committed or pushed."
+            elif [[ "$HAS_CHANGES" == 'false' ]]; then
+              echo '**Result:** Already up to date.'
+            elif [[ "$PUBLISH_RESULT" == 'success' ]]; then
+              echo '**Result:** Update committed and pushed.'
+            else
+              echo '**Result:** Publish failed; rerun to reconcile the latest main branch.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
