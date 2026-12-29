@@ -319,7 +319,7 @@
   },
   {
     "title": "Azeroth Mysteries",
-    "version": "2.34",
+    "version": "2.35",
     "asset": "Azeroth Mysteries.png",
     "maps": [
       {
@@ -336,8 +336,8 @@
       },
       {
         "name": "Mysteries_Woodlands.SC2Map",
-        "version": "1.1",
-        "sha256": "8950ab5fee215ba0eb479b8a14579fe965fadb7737d7aa4e3f41c56d0b709a76",
+        "version": "1.2",
+        "sha256": "72d796aea90e95f30fd784333f19f9970f8b960d55326988ed433140bd88ce27",
         "url": "https://raw.githubusercontent.com/R-P-S/SC2Campaigns/main/campaigns/Azeroth%20Mysteries/Mysteries_Woodlands.SC2Map"
       },
       {
