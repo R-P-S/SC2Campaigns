@@ -97,7 +97,7 @@
   },
   {
     "title": "Azeroth Gods",
-    "version": "2.22",
+    "version": "2.23",
     "asset": "Azeroth Gods.png",
     "maps": [
       {
@@ -132,8 +132,8 @@
       },
       {
         "name": "Gods_Winter.SC2Map",
-        "version": "1.3",
-        "sha256": "b9ef5f60f0061a755808b4bbe5c2123ab9f5c7e35e2e3c4923af3649b4697614",
+        "version": "1.4",
+        "sha256": "000bf013aa3a440135a64030998e15f1df8b9a8a27611b7328e6144e16d27425",
         "url": "https://raw.githubusercontent.com/R-P-S/SC2Campaigns/main/campaigns/Azeroth%20Gods/Gods_Winter.SC2Map"
       },
       {
